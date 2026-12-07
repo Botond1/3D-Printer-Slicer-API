@@ -34,8 +34,8 @@ const CHANGED_IN_3_11_0 = ['mesh2stl.py', 'services/slice/input-processing.js'];
 const GENERATION_3_11_0 = 'd3a9af1e49fd8dbc57f63c647a2df2e318087c18d0d3afb239ebfdf342e992ee';
 const GENERATION_3_10_0 = '363ba36daac0ecd8eb78d8c7f6c53c2a6d97c4d52cba0c4ca73503c3b5f1dda3';
 /** Both catalogue hashes move with the generation; read from a private container, never computed here. */
-const CATALOGUE_SHA256_3_11_0 = Object.freeze({ v2: 'FILL-IN: v2 catalogue_sha256 read in-container',
-    v3: 'FILL-IN: v3 catalogue_sha256 read in-container' });
+const CATALOGUE_SHA256_3_11_0 = Object.freeze({ v2: 'c9fc4d9579bb10630bc41924762b2d0ea8701d723f02636ea4c9711b47cdee4e',
+    v3: '5fa21d4b3017f9429c2067e72ff95d7eed15e13485fe7a8a92456d4833fb754e' });
 
 function blobAtHead(repositoryPath) {
     const result = spawnSync('git', ['cat-file', 'blob', `HEAD:${repositoryPath}`], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 });

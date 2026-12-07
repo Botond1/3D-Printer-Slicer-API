@@ -2,7 +2,7 @@
   "captured_from": {
     "image": null,
     "release": "3.11.0",
-    "method": "PENDING: catalogue_sha256 and body_sha256 of both views must be read in-container (as for 3.10.0: a private, unrouted container of the live image with the 3.11.0 application files of the release commit mounted over /app). The rows here are the 3.10.0 capture with the 3.11.0 measurement_generation on every Bambu row (the only identity field the generation moves); body_bytes is unchanged because the generation is a 64-hex string either way.",
+    "method": "catalogue_sha256, body_sha256 and the rows read in-container on 2026-12-07: a private, unrouted container of the live 3.10.0 image (sha256:d120fb2a4c48a660ae21c6335ab84ad0bcb36572f3ddd0d92ba0f75a95e56bcb) with the 3.11.0 application files mounted read-only over /app (ops/hostinger/private-ab/ab-311.sh side B). Against the 3.10.0 capture only measurement_generation moves on every Bambu row; body_bytes is unchanged because the generation is a 64-hex string either way.",
     "identity_keys": [
       "measurement_generation",
       "engine_version",
@@ -15,8 +15,8 @@
     "path": "/profiles",
     "status": 200,
     "schema": "r3d-profile-catalogue-v2",
-    "catalogue_sha256": null,
-    "body_sha256": null,
+    "catalogue_sha256": "c9fc4d9579bb10630bc41924762b2d0ea8701d723f02636ea4c9711b47cdee4e",
+    "body_sha256": "23ee98d71fd566ce1ef9127ac9f5e1d908a42030a650f5889e86f2c677dd4020",
     "body_bytes": 139985,
     "row_count": 96,
     "rows": [
@@ -686,8 +686,8 @@
     "path": "/profiles?contract=material-v1",
     "status": 200,
     "schema": "r3d-profile-catalogue-v3",
-    "catalogue_sha256": null,
-    "body_sha256": null,
+    "catalogue_sha256": "5fa21d4b3017f9429c2067e72ff95d7eed15e13485fe7a8a92456d4833fb754e",
+    "body_sha256": "902cf48f91e644511ab7a39bc7990e460d693462a96a5aa35c10644f985a678e",
     "body_bytes": 148749,
     "row_count": 96,
     "rows": [

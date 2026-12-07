@@ -1,7 +1,7 @@
 {
   "captured_from": {
     "image": null,
-    "source_commit": "FILL-IN: the 40-hex SHA of the commit that carries the 3.11.0 code changes",
+    "source_commit": "b975b9af30fbedacdb76ddbf67c840539fcc33c1",
     "release": "3.11.0",
     "method": "sha256 of the git blobs app/<name> at source_commit, hashValue of the list as bambu-generation.js does; the exact-image gate recomputes the same digest from /app/<name> inside the built image",
     "previous": {
