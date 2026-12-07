@@ -52,6 +52,7 @@ const EVENT_NAMES = Object.freeze([
     'request.completed',
     'request.rejected',
     'runtime.event_loop_stall',
+    'runtime.helper_zygote',
     'runtime.limits_unavailable',
     'shutdown.started',
     'slice.model_inspected',
@@ -72,7 +73,11 @@ const EXTRA_KEYS = Object.freeze([
     // expansion counts, sweep verdicts and export labels. `audience` is
     // already a top-level field, so no `audience_slot` key exists.
     'slot', 'rotation', 'client_ip', 'client_request_id', 'rule', 'limit',
-    'triangles', 'instances', 'objects', 'verdict', 'format', 'fidelity'
+    'triangles', 'instances', 'objects', 'verdict', 'format', 'fidelity',
+    // 3.11.x: the Python helper fork server: a helper it served
+    // (`via: 'zygote'`), a zygote's thread count, and the first reason it was
+    // switched off, carried by every later fallback line.
+    'via', 'threads', 'disabled_reason'
 ]);
 /** Keys whose value must be a literal IPv4/IPv6 address, else it is dropped. */
 const IP_EXTRA_KEYS = Object.freeze(['client_ip']);

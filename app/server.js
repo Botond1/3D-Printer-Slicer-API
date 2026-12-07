@@ -56,7 +56,9 @@ const { cleanupManagedArtifacts } = require('./services/artifact-store');
 const { createRetentionRuntime } = require('./services/retention-adapter');
 const { purgeExportResults } = require('./services/export/export-files');
 const { closeDefaultArchivePreflight } = require('./services/slice/archive-preflight');
-const { getChildOomWrapperStatus, verifyChildOomWrapper } = require('./services/slice/command');
+const {
+    getChildOomWrapperStatus, getHelperZygoteStatus, startHelperZygote, stopHelperZygote, verifyChildOomWrapper
+} = require('./services/slice/command');
 const { beginSliceQueueShutdown } = require('./services/slice/queue');
 const { initializeSlicerEngineVersions } = require('./services/slice/engine-version');
 const { getBambuPrinterRegistry } = require('./services/slice/bambu-printer-registry');
@@ -110,7 +112,8 @@ const readinessService = createReadinessService({
     // /operations/readiness only; none of these reaches /ready (3.9.0 §4.1, §4.5, §4.6).
     getNativeIdentityStatus,
     getKeyRingReasons: () => resolveKeyRingReadinessReasons(serviceKeyRing, Date.now()),
-    getChildOomWrapperStatus
+    getChildOomWrapperStatus,
+    getHelperZygoteStatus
 });
 // Retention: the post-slice miss schedules a sweep instead of latching (§4.2).
 const retentionRuntime = createRetentionRuntime({
@@ -141,7 +144,8 @@ function stopBackgroundWork() {
         () => identityMonitor?.stop?.(),
         () => eventLoopMonitor?.stop(),
         () => authAggregator.stop(),
-        () => closeDefaultArchivePreflight()
+        () => closeDefaultArchivePreflight(),
+        () => stopHelperZygote()
     ]) {
         try {
             const pending = stop();
@@ -363,6 +367,10 @@ async function startServer() {
     getSlaPrinterRegistry();
     // Child OOM score wrapper self-test before any slice (§4.6); never rejects.
     await verifyChildOomWrapper();
+    // Python helper fork server (PYTHON_HELPER_ZYGOTE, default off): started in
+    // the background under the wrapper's verdict; helpers spawn directly until
+    // it is ready and whenever it is not. Readiness never waits for it.
+    startHelperZygote();
     configureRetentionObserver(retentionRuntime.adapter);
     await profileCatalogueService.initialize({ engineVersions, allowUnavailableEngines: true });
     const scratchCleanup = await auditStaleWorkspaces({

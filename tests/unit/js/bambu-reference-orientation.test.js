@@ -60,7 +60,8 @@ function installCommandMock(runCommand) {
  * Drive `tryOptimizeOrientation` against a scripted command runner.
  * `bambu`: 'ok' | 'throw' | 'empty' | 'two'; `helper`: 'ok' | 'mismatch'.
  */
-async function scenario(t, { engine, technology = 'FDM', mode = 'auto', bambu = 'ok', helper = 'ok', abortDuring = null } = {}) {
+async function scenario(t, { engine, technology = 'FDM', mode = 'auto', bambu = 'ok', helper = 'ok', abortDuring = null,
+    modelContent = 'solid model', referenceContent = 'solid reference' } = {}) {
     const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'bambu-reference-'));
     t.after(() => fsp.rm(root, { recursive: true, force: true }));
     const controller = new AbortController();
@@ -78,7 +79,7 @@ async function scenario(t, { engine, technology = 'FDM', mode = 'auto', bambu = 
             }
             const stlDirectory = path.join(args[args.indexOf('--outputdir') + 1], 'stl');
             await fsp.mkdir(stlDirectory, { recursive: true });
-            if (bambu !== 'empty') await fsp.writeFile(path.join(stlDirectory, 'obj_1_model.stl'), 'solid reference');
+            if (bambu !== 'empty') await fsp.writeFile(path.join(stlDirectory, 'obj_1_model.stl'), referenceContent);
             if (bambu === 'two') await fsp.writeFile(path.join(stlDirectory, 'obj_2_model.stl'), 'solid reference');
             return { stdout: 'best:0 0 1\n', stderr: '' };
         }
@@ -99,9 +100,14 @@ async function scenario(t, { engine, technology = 'FDM', mode = 'auto', bambu = 
     });
     t.after(restoreModules);
     const { tryOptimizeOrientation } = require(INPUT_PATH);
-    const workspace = { assertContainedPath(candidate) { return candidate; } };
+    const workspace = { assertContainedPath(candidate) {
+        // 'header' (3.11.0): abort once the exported reference is accepted, after
+        // produceReferencePose's own last abort check, before the two headers are compared.
+        if (abortDuring === 'header' && /obj_1_model\.stl$/.test(candidate)) controller.abort(new Error('client gone'));
+        return candidate;
+    } };
     const model = path.join(root, 'model.stl');
-    await fsp.writeFile(model, 'solid model');
+    await fsp.writeFile(model, modelContent);
     const emitEvent = (name, data) => { events.push([name, data]); return true; };
     const run = tryOptimizeOrientation(model, technology, mode, workspace, controller.signal, { engine, emitEvent });
     return { root, model, calls, events, controller, run };
@@ -118,8 +124,9 @@ function referenceDirectoryOf(model) {
 test('the reference fallback is part of the fixed, bounded event vocabulary', () => {
     assert.ok(EVENT_NAMES.includes('orientation.reference_fallback'));
     // 3.8.2 added async.retry_alone and native.failure_detail; 3.9.0 added the
-    // eleven identity/auth/runtime/export names of §4.9. Still fixed and bounded.
-    assert.ok(EVENT_NAMES.length <= 47);
+    // eleven identity/auth/runtime/export names of §4.9, 3.11.x
+    // runtime.helper_zygote. Still fixed and bounded.
+    assert.ok(EVENT_NAMES.length <= 48);
     const emitted = [];
     const emit = createEventEmitter({ writer: (entry) => emitted.push(entry) });
     assert.equal(emit('orientation.reference_fallback', {
@@ -228,4 +235,134 @@ test('the exported reference lives beside the submitted STL inside the workspace
     assert.equal(usesReferencePose('SLA', 'auto', 'bambu'), false);
     assert.equal(usesReferencePose('FDM', 'auto', 'orca'), false);
     assert.equal(usesReferencePose('FDM', 'auto', undefined), false);
+});
+
+/**
+ * A binary STL declaring `count` triangles; `extraBytes` makes the length
+ * disagree with the declaration (then it is not read as binary).
+ */
+function binaryStl(count, { extraBytes = 0, header = 'binary' } = {}) {
+    const buffer = Buffer.alloc(84 + (count * 50) + extraBytes);
+    buffer.write(header, 0, 'latin1');
+    buffer.writeUInt32LE(count, 80);
+    return buffer;
+}
+
+test('3.11.0: a reference whose binary header declares another count skips the refused helper run', async (t) => {
+    // Today's path (3.10.0): the helper runs with the reference, refuses it, the heuristic runs.
+    const twoRuns = await scenario(t, { engine: 'bambu', helper: 'mismatch' });
+    const twoRunsResult = await twoRuns.run;
+    // The same refusal decided from the two headers: one helper run.
+    const oneRun = await scenario(t, { engine: 'bambu', helper: 'mismatch',
+        modelContent: binaryStl(12), referenceContent: binaryStl(10) });
+    const oneRunResult = await oneRun.run;
+
+    assert.equal(twoRuns.calls.length, 3);
+    assert.equal(oneRun.calls.length, 2);
+    assert.equal(oneRun.calls[0].executable, 'bambu-studio');
+    assert.deepEqual(oneRun.calls[1].args, [resolvePythonHelper('orient.py'), oneRun.model, orientedOf(oneRun.model), 'FDM', 'auto',
+        `${orientedOf(oneRun.model)}.orientation.json`]);
+    assert.equal(oneRun.calls[1].signal, oneRun.controller.signal);
+    assert.equal(oneRun.calls[1].timeoutMs, HELPER_BUDGET_MS);
+    assert.deepEqual(twoRuns.calls[2].args.slice(3, 5), oneRun.calls[1].args.slice(3, 5));
+    // The same event, the same fields, the same error code; the same pose and outcome.
+    assert.deepEqual(oneRun.events, twoRuns.events);
+    assert.deepEqual(oneRun.events, [['orientation.reference_fallback', {
+        audience: 'slice',
+        outcome: 'heuristic',
+        error_code: 'ORIENTATION_REFERENCE_MISMATCH',
+        extra: { reason: 'auto', technology: 'FDM', native_kind: 'bambu' }
+    }]]);
+    assert.equal(oneRunResult.processableFile, orientedOf(oneRun.model));
+    assert.deepEqual(oneRunResult.orientation, twoRunsResult.orientation);
+});
+
+for (const [label, modelContent, referenceContent] of [
+    ['an ASCII submitted STL', 'solid model', binaryStl(10)],
+    ['an ASCII reference', binaryStl(12), 'solid reference'],
+    ['a submitted STL whose length disagrees with its header', binaryStl(12, { extraBytes: 1 }), binaryStl(10)],
+    ['a reference whose length disagrees with its header', binaryStl(12), binaryStl(10, { extraBytes: 50 })],
+    ['a reference shorter than a binary header', binaryStl(12), Buffer.alloc(83)]
+]) {
+    test(`3.11.0: ${label} keeps the helper's own check (two runs on a refusal)`, async (t) => {
+        const { calls, events, run } = await scenario(t, { engine: 'bambu', helper: 'mismatch', modelContent, referenceContent });
+        const result = await run;
+
+        assert.equal(calls.length, 3);
+        assert.equal(calls[1].args.length, 7);
+        assert.equal(calls[2].args.length, 6);
+        assert.equal(result.orientation.outcome, 'unchanged');
+        assert.equal(events.length, 1);
+        assert.equal(events[0][1].error_code, 'ORIENTATION_REFERENCE_MISMATCH');
+    });
+}
+
+test('3.11.0: equal binary counts hand the reference to the helper unchanged', async (t) => {
+    const { model, calls, events, run } = await scenario(t, { engine: 'bambu',
+        modelContent: binaryStl(12, { header: 'solid looks ascii' }), referenceContent: binaryStl(12) });
+    const result = await run;
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].args, [resolvePythonHelper('orient.py'), model, orientedOf(model), 'FDM', 'auto',
+        `${orientedOf(model)}.orientation.json`, path.join(referenceDirectoryOf(model), 'stl', 'obj_1_model.stl')]);
+    assert.equal(result.orientation.outcome, 'applied');
+    assert.deepEqual(result.orientation.automaticRotationMatrix, RX_90);
+    assert.deepEqual(events, []);
+});
+
+test('3.11.0: an abort while the headers are read starts no helper and emits nothing', async (t) => {
+    const { calls, events, controller, run } = await scenario(t, { engine: 'bambu', helper: 'mismatch', abortDuring: 'header',
+        modelContent: binaryStl(12), referenceContent: binaryStl(10) });
+    await assert.rejects(run, controller.signal.reason);
+    assert.equal(controller.signal.aborted, true);
+    assert.equal(calls.length, 1, 'only the reference export ran, no helper');
+    assert.equal(calls[0].executable, 'bambu-studio');
+    assert.deepEqual(events, []);
+});
+
+test('3.11.0: the header rule is orient.py\'s _binary_stl_triangle_count', async (t) => {
+    const { binaryStlTriangleCount } = require(INPUT_PATH);
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'binary-stl-count-'));
+    t.after(() => fsp.rm(root, { recursive: true, force: true }));
+    const cases = [
+        ['twelve', binaryStl(12), 12],
+        ['zero triangles, header only', binaryStl(0), 0],
+        ['solid header but binary length', binaryStl(3, { header: 'solid name' }), 3],
+        ['one byte long', binaryStl(12, { extraBytes: 1 }), null],
+        ['one triangle short', binaryStl(12).subarray(0, 84 + (11 * 50)), null],
+        ['83 bytes', Buffer.alloc(83), null],
+        ['empty', Buffer.alloc(0), null],
+        ['ascii', Buffer.from('solid x\nendsolid x\n'), null],
+        ['largest count in a short file', (() => { const buffer = Buffer.alloc(84); buffer.writeUInt32LE(0xFFFFFFFF, 80); return buffer; })(), null]
+    ];
+    for (const [label, content, expected] of cases) {
+        const file = path.join(root, `${label.replace(/\W+/g, '_')}.stl`);
+        await fsp.writeFile(file, content);
+        assert.equal(await binaryStlTriangleCount(file), expected, label);
+    }
+    assert.equal(await binaryStlTriangleCount(path.join(root, 'missing.stl')), null);
+    assert.equal(await binaryStlTriangleCount(root), null, 'a directory');
+});
+
+test('3.11.0: binaryStlTriangleCount agrees with orient.py on the shared fixture', async (t) => {
+    // tests/unit/python/test_binary_stl_count_fixture.py asserts the same expected values
+    // against orient.py's _binary_stl_triangle_count, so the two rules cannot drift apart.
+    const { binaryStlTriangleCount } = require(INPUT_PATH);
+    const fixture = JSON.parse(await fsp.readFile(path.join(__dirname, '..', '..', 'fixtures', 'orientation', 'binary-stl-count.json'), 'utf8'));
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'binary-stl-fixture-'));
+    t.after(() => fsp.rm(root, { recursive: true, force: true }));
+    assert.ok(fixture.cases.length >= 9);
+    for (const [index, entry] of fixture.cases.entries()) {
+        let content;
+        if (typeof entry.text === 'string') {
+            content = Buffer.from(entry.text, 'latin1');
+        } else {
+            content = Buffer.alloc(entry.length);
+            content.write(entry.header.slice(0, entry.length), 0, 'latin1');
+            if (entry.count !== undefined) content.writeUInt32LE(entry.count, 80);
+        }
+        const file = path.join(root, `case-${index}.stl`);
+        await fsp.writeFile(file, content);
+        assert.equal(await binaryStlTriangleCount(file), entry.expected, entry.name);
+    }
 });

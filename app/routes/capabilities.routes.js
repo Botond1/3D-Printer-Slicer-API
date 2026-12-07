@@ -27,7 +27,7 @@ const { FAST_LANE_POLICY } = require('../services/slice/fast-lane');
  * the image flattens `app/` into `/app` beside `package.json`, the checkout
  * does not. `tests/unit/js/capabilities.test.js` pins it to `package.json`.
  */
-const SERVICE_VERSION = '3.10.0';
+const SERVICE_VERSION = '3.11.0';
 const CAPABILITIES_ROUTE_PATH = '/capabilities';
 const CAPABILITIES_SCHEMA = 'r3d-slicer-capabilities-v1';
 const ASYNC_CONTRACT = 1;

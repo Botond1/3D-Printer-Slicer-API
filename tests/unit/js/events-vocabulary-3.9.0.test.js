@@ -139,7 +139,9 @@ test('the pre-3.9.0 vocabulary is unchanged and unknown names stay dropped', () 
     ]) assert.ok(EVENT_NAMES.includes(name), name);
     // 3.10.0 adds two names: the fast lane start and the per-job model size.
     for (const name of ['queue.fast_lane', 'slice.model_inspected']) assert.ok(EVENT_NAMES.includes(name), name);
-    assert.equal(EVENT_NAMES.length, 34 + NEW_EVENT_NAMES.length + 2);
+    // 3.11.x adds runtime.helper_zygote (the Python helper fork server).
+    assert.ok(EVENT_NAMES.includes('runtime.helper_zygote'));
+    assert.equal(EVENT_NAMES.length, 34 + NEW_EVENT_NAMES.length + 2 + 1);
     const { emit, entries } = captureEmitter();
     assert.equal(emit('export.unknown', {}), false);
     assert.equal(entries.length, 0);

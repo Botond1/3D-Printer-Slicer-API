@@ -1,28 +1,26 @@
 {
   "captured_from": {
     "image": null,
-    "source_commit": "8b1ce79a5914fc876a1fa6a942fef8f7f35b00b8",
-    "release": "3.10.0",
+    "source_commit": "b975b9af30fbedacdb76ddbf67c840539fcc33c1",
+    "release": "3.11.0",
     "method": "sha256 of the git blobs app/<name> at source_commit, hashValue of the list as bambu-generation.js does; the exact-image gate recomputes the same digest from /app/<name> inside the built image",
     "previous": {
-      "release": "3.8.3",
-      "source_commit": "dbc539e",
-      "processing_sha256": "5d461b7c4968ed0b2b61c555d8614bf9ffbf5d9d9067fc7eb970205d0dfbdfdc"
+      "release": "3.10.0",
+      "source_commit": "8b1ce79a5914fc876a1fa6a942fef8f7f35b00b8",
+      "processing_sha256": "c15de2a3f5346e06167665aa1ed3a23494e10e1631f057c9cde482c0c712a659",
+      "measurement_generation": "363ba36daac0ecd8eb78d8c7f6c53c2a6d97c4d52cba0c4ca73503c3b5f1dda3"
     },
     "changed_files": [
-      "orient.py",
-      "inspect_mesh.py",
-      "services/slice/bambu-receipt.js",
-      "services/slice/bambu-source.js",
-      "services/slice/pipeline.js"
+      "mesh2stl.py",
+      "services/slice/input-processing.js"
     ],
-    "measurement_generation": "363ba36daac0ecd8eb78d8c7f6c53c2a6d97c4d52cba0c4ca73503c3b5f1dda3"
+    "measurement_generation": "d3a9af1e49fd8dbc57f63c647a2df2e318087c18d0d3afb239ebfdf342e992ee"
   },
   "processing_schema": "r3d-bambu-processing-v1",
   "files": [
     {
       "name": "mesh2stl.py",
-      "sha256": "cd6f2229e3534596c11b499143f29d4c819ef17a0e4a27bc3fd6785673131555"
+      "sha256": "47e5656b62cec7d0175ac3f122513ceb644a8e1acd741705e3a363bb309efe88"
     },
     {
       "name": "cad2stl.py",
@@ -70,7 +68,7 @@
     },
     {
       "name": "services/slice/input-processing.js",
-      "sha256": "b3e00c5d889ad2d456290a0d274376d966462832b59b48b06e6cef33e42e32d8"
+      "sha256": "f549a6db7c577ed536cbbb4f4a6d6f0cad8b2206a490ebdc64d618705e0444ea"
     },
     {
       "name": "services/slice/model-stats.js",
@@ -113,5 +111,5 @@
       "sha256": "28478762f0fd1d251477390794ff7c5ef6f91e31bd99a0bb5aaf6601ae96fac4"
     }
   ],
-  "processing_sha256": "c15de2a3f5346e06167665aa1ed3a23494e10e1631f057c9cde482c0c712a659"
+  "processing_sha256": "d05d82f368a2fcbdfe6ff03a97bca206b33675999c9d5ce99e33f0a3231dd62b"
 }

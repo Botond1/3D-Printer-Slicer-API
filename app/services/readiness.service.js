@@ -106,10 +106,13 @@ function readAdvisory(options) {
     const identity = readSeam(options.getNativeIdentityStatus);
     const keyRingReasons = reasonList(readSeam(options.getKeyRingReasons));
     const childOomWrapper = readSeam(options.getChildOomWrapperStatus);
+    // 3.11.x: the Python helper fork server (PYTHON_HELPER_ZYGOTE); advisory only.
+    const helperZygote = readSeam(options.getHelperZygoteStatus);
     const identityReasons = reasonList(identity?.reasons);
     return {
         identity,
         childOomWrapper,
+        helperZygote,
         identityChanged: identityReasons.includes('NATIVE_IDENTITY_CHANGED'),
         reasons: Object.freeze([...new Set([...identityReasons, ...keyRingReasons])])
     };
@@ -176,7 +179,9 @@ function createReadinessService(options = {}) {
                 && Number.isSafeInteger(queue.maxConcurrent)
                 && queue.maxConcurrent >= MAX_CONCURRENT_SLICES_RANGE.min
                 && queue.maxConcurrent <= MAX_CONCURRENT_SLICES_RANGE.max
-                && queue.activeJobs <= queue.maxConcurrent
+                // 3.11.0: the fast lane's one job (3.10.0) runs beyond the
+                // normal slots and is counted in `activeJobs`.
+                && queue.activeJobs <= queue.maxConcurrent + (queue.fastLaneActive === true ? 1 : 0)
                 && Number.isSafeInteger(queue.maxQueueLength)
                 && queue.maxQueueLength > 0
                 && queue.acceptingJobs === true
@@ -226,7 +231,8 @@ function createReadinessService(options = {}) {
             ...(slicerRuntime ? { slicerRuntime } : {}),
             ...(advisory.reasons.length ? { advisoryReasonCodes: advisory.reasons } : {}),
             ...(advisory.identity ? { nativeIdentity: advisory.identity } : {}),
-            ...(advisory.childOomWrapper ? { childOomWrapper: advisory.childOomWrapper } : {})
+            ...(advisory.childOomWrapper ? { childOomWrapper: advisory.childOomWrapper } : {}),
+            ...(advisory.helperZygote ? { helperZygote: advisory.helperZygote } : {})
         });
     }
 

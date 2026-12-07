@@ -173,7 +173,7 @@ jobs:
         run: |
           set -euo pipefail
           # The Bambu measurement_generation must not move unless a release moves
-          # its golden deliberately (3.9.0 §4.11; 3.10.0 did): every
+          # its golden deliberately (3.9.0 §4.11; 3.10.0 and 3.11.0 did): every
           # processing file, bundle input and measurement configuration file is
           # blob-identical to the base, bambu-generation.js differs by allowed
           # hunks only, and the live plugin's validators accept every answer.
@@ -190,7 +190,7 @@ jobs:
           # main: merge-base = the candidate) compares a revision with itself
           # and cannot fail, so every run ALSO compares against the fixed
           # baseline whose generation is known (the generation golden's commit).
-          pinned_base_sha="$(node -e "process.stdout.write(require('./tests/golden/generation-inputs-3.10.0.json').captured_from.source_commit)")"
+          pinned_base_sha="$(node -e "process.stdout.write(require('./tests/golden/generation-inputs-3.11.0.json').captured_from.source_commit)")"
           pinned_base_sha="$(git rev-parse --verify --quiet "${pinned_base_sha}^{commit}")" || {
             echo "The pinned generation baseline is not in the history (fetch-depth 0 is required)." >&2
             exit 1
@@ -200,14 +200,18 @@ jobs:
           elif git merge-base --is-ancestor "$pinned_base_sha" "$generation_base_sha"; then
             node scripts/check-generation-inputs.js "$generation_base_sha" --ref "$CANDIDATE_SHA"
           else
-            # A deliberate generation release (3.10.0): this change set moves the
+            # A deliberate generation release (3.10.0, 3.11.0): this change set moves the
             # golden itself, so its source commit is not in the base. The base
             # comparison would fail by design; the moved golden is then the only
             # baseline, and the release must say so where an operator reads it.
-            expected_generation="$(node -e "process.stdout.write(String(require('./tests/golden/generation-inputs-3.10.0.json').captured_from.measurement_generation))")"
+            expected_generation="$(node -e "process.stdout.write(String(require('./tests/golden/generation-inputs-3.11.0.json').captured_from.measurement_generation))")"
             [[ "$expected_generation" =~ ^[0-9a-f]{64}$ ]] || { echo "The moved golden names no measurement_generation." >&2; exit 1; }
-            grep -q 'generation changes' CHANGELOG.md || { echo "A moved generation golden needs a CHANGELOG line with the words: generation changes" >&2; exit 1; }
-            grep -q "$expected_generation" CHANGELOG.md || { echo "CHANGELOG.md does not name the new measurement_generation ${expected_generation}." >&2; exit 1; }
+            # Both must stand in the golden release's OWN section (older entries carry the words too).
+            golden_release="$(node -e "process.stdout.write(String(require('./tests/golden/generation-inputs-3.11.0.json').captured_from.release))")"
+            release_section="$(awk -v heading="## v${golden_release} " 'index($0, heading) == 1 { inside = 1; next } inside && /^## / { exit } inside' CHANGELOG.md)"
+            [ -n "$release_section" ] || { echo "CHANGELOG.md has no '## v${golden_release} ' section." >&2; exit 1; }
+            grep -q 'generation changes' <<< "$release_section" || { echo "The v${golden_release} CHANGELOG section needs the words: generation changes" >&2; exit 1; }
+            grep -q "$expected_generation" <<< "$release_section" || { echo "The v${golden_release} CHANGELOG section does not name the new measurement_generation ${expected_generation}." >&2; exit 1; }
             echo "Deliberate generation release: golden ${pinned_base_sha} is not in the base ${generation_base_sha}; the pinned comparison below is the check."
           fi
           node scripts/check-generation-inputs.js "$pinned_base_sha" --ref "$CANDIDATE_SHA"

@@ -108,6 +108,55 @@ async function produceReferencePose(processableFile, workspace, signal) {
     return referencePath;
 }
 
+const BINARY_STL_HEADER_BYTES = 84;
+const BINARY_STL_TRIANGLE_BYTES = 50;
+
+/**
+ * The triangle count a binary STL declares, when the file length agrees with
+ * it; null for anything else (ASCII STL, another format, unreadable). The same
+ * rule as `_binary_stl_triangle_count` of `orient.py`.
+ * @param {string} filePath File to read (84 bytes at most).
+ * @returns {Promise<number|null>} Declared triangle count or null.
+ */
+async function binaryStlTriangleCount(filePath) {
+    let handle;
+    try {
+        handle = await fs.open(filePath, 'r');
+        const { size } = await handle.stat();
+        if (size < BINARY_STL_HEADER_BYTES) return null;
+        const header = Buffer.alloc(BINARY_STL_HEADER_BYTES);
+        const { bytesRead } = await handle.read(header, 0, BINARY_STL_HEADER_BYTES, 0);
+        if (bytesRead !== BINARY_STL_HEADER_BYTES) return null;
+        const count = header.readUInt32LE(80);
+        return size === BINARY_STL_HEADER_BYTES + count * BINARY_STL_TRIANGLE_BYTES ? count : null;
+    } catch {
+        return null;
+    } finally {
+        await handle?.close().catch(() => {});
+    }
+}
+
+/**
+ * 3.11.0: a reference pose whose binary header declares another triangle count
+ * than the submitted binary STL is the refusal `orient.py` reaches from the
+ * same two headers (`ORIENTATION_REFERENCE_MISMATCH`, exit 3) before it loads
+ * any mesh. Decided here, that refusal no longer costs a Python start; every
+ * other case (an ASCII or unreadable file, equal counts) still goes to the
+ * helper, which keeps its own check.
+ * @param {string} processableFile Submitted STL.
+ * @param {string} referencePose Exported reference STL.
+ * @returns {Promise<Error|null>} The refusal the helper would raise, or null.
+ */
+async function referencePoseHeaderMismatch(processableFile, referencePose) {
+    const declared = await binaryStlTriangleCount(processableFile);
+    if (declared === null) return null;
+    const reference = await binaryStlTriangleCount(referencePose);
+    if (reference === null || reference === declared) return null;
+    const marker = `${REFERENCE_POSE_MISMATCH_MARKER}|reference triangle count differs from the submitted mesh`;
+    return Object.assign(new Error('The reference pose declares another triangle count than the submitted mesh.'),
+        { code: REFERENCE_POSE_MISMATCH_MARKER, stdout: `${marker}\n`, stderr: `${marker}\n` });
+}
+
 function emitReferencePoseFallback(emit, error, technology) {
     try {
         emit('orientation.reference_fallback', {
@@ -340,6 +389,14 @@ async function tryOptimizeOrientation(processableFile, technology, orientationMo
                 emitReferencePoseFallback(emit, referenceError, technology);
             }
         }
+        if (referencePose !== null) {
+            const mismatch = await referencePoseHeaderMismatch(processableFile, referencePose);
+            if (mismatch !== null) {
+                throwIfAborted(signal);
+                emitReferencePoseFallback(emit, mismatch, technology);
+                referencePose = null;
+            }
+        }
         try {
             await runOrientationHelper(processableFile, orientedStlPath, technology, orientationMode, metadataPath, referencePose, signal);
         } catch (helperError) {
@@ -391,6 +448,7 @@ async function tryOptimizeOrientation(processableFile, technology, orientationMo
 
 module.exports = {
     REFERENCE_POSE_ARGS,
+    binaryStlTriangleCount,
     classifyOrientationFailure,
     classifyReferencePoseFailure,
     convertInputToStl,
