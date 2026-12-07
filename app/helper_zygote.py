@@ -106,8 +106,8 @@ def validate_request(request, allowed, boot_env_digest):
     request_id = request.get('id')
     if not isinstance(request_id, int) or isinstance(request_id, bool) or request_id < 0:
         raise RequestRefused('malformed')
-    token = request.get('token')
-    if not isinstance(token, str) or len(token) != TOKEN_LENGTH or not set(token) <= _HEX:
+    launch_tag = request.get('token')
+    if not isinstance(launch_tag, str) or len(launch_tag) != TOKEN_LENGTH or not set(launch_tag) <= _HEX:
         raise RequestRefused('malformed')
     script = request.get('script')
     if not isinstance(script, str) or not os.path.isabs(script) or '\0' in script:
@@ -134,7 +134,7 @@ def validate_request(request, allowed, boot_env_digest):
     # os.environ (CPython's startup may add LC_CTYPE, PEP 538).
     if environment_digest(env) != boot_env_digest:
         raise RequestRefused('env_mismatch')
-    return {'id': request_id, 'token': token, 'script': resolved, 'argv': list(argv), 'cwd': cwd}
+    return {'id': request_id, 'token': launch_tag, 'script': resolved, 'argv': list(argv), 'cwd': cwd}
 
 
 def interpreter_facts():
@@ -375,9 +375,9 @@ def run_as_main(script, argv):
 def _run_helper(request, socket_path):
     """The helper process: become a fresh-looking interpreter running the script. Never returns."""
     os.setsid()
-    token = request['token']
-    stdout_connection = _connect(socket_path, token, HELLO_KIND_STDOUT)
-    stderr_connection = _connect(socket_path, token, HELLO_KIND_STDERR)
+    launch_tag = request['token']
+    stdout_connection = _connect(socket_path, launch_tag, HELLO_KIND_STDOUT)
+    stderr_connection = _connect(socket_path, launch_tag, HELLO_KIND_STDERR)
     stdout_connection.settimeout(GO_TIMEOUT_SECONDS)
     try:
         go = stdout_connection.recv(1)

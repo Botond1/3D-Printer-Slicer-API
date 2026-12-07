@@ -194,10 +194,10 @@ function decodeControlLine(line) {
  */
 function parseHello(buffer) {
     if (!Buffer.isBuffer(buffer) || buffer.length !== HELLO_LENGTH) return null;
-    const token = buffer.subarray(0, TOKEN_HEX_LENGTH).toString('latin1');
+    const launchTag = buffer.subarray(0, TOKEN_HEX_LENGTH).toString('latin1');
     const kind = HELLO_KINDS[buffer.subarray(TOKEN_HEX_LENGTH).toString('latin1')];
-    if (!/^[0-9a-f]{32}$/.test(token) || !kind) return null;
-    return { token, kind };
+    if (!/^[0-9a-f]{32}$/.test(launchTag) || !kind) return null;
+    return { token: launchTag, kind };
 }
 
 const SIGNAL_NAMES = Object.freeze(Object.fromEntries(
@@ -1033,10 +1033,10 @@ function createHelperZygote(options = {}) {
         if (request.signal?.aborted) return Promise.resolve(null);
         let line;
         const id = nextId++;
-        const token = crypto.randomBytes(16).toString('hex');
+        const launchTag = crypto.randomBytes(16).toString('hex');
         try {
             line = encodeLaunchRequest({
-                id, token, script: request.args[0], argv: request.args.slice(1), cwd, env: request.env
+                id, token: launchTag, script: request.args[0], argv: request.args.slice(1), cwd, env: request.env
             });
         } catch {
             return Promise.resolve(fallback('protocol'));
@@ -1046,7 +1046,7 @@ function createHelperZygote(options = {}) {
         return new Promise((resolve) => {
             const pending = {
                 id,
-                token,
+                token: launchTag,
                 pid: null,
                 acknowledged: false,
                 done: false,

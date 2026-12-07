@@ -27,7 +27,7 @@ def _load():
 
 
 zygote = _load()
-TOKEN = "0123456789abcdef" * 2
+LAUNCH_TAG = "0123456789abcdef" * 2
 
 # Run the probe the way the forked helper does, minus the fork: the harness
 # lives in the probe's directory so sys.path[0] matches a direct run.
@@ -83,7 +83,7 @@ class RequestValidationTest(unittest.TestCase):
         self.env = {"PATH": "/bin", "PYTHONUNBUFFERED": "1"}
         self.digest = zygote.environment_digest(self.env)
         self.request = {
-            "id": 4, "token": TOKEN, "script": str(APP / "inspect_mesh.py"),
+            "id": 4, "token": LAUNCH_TAG, "script": str(APP / "inspect_mesh.py"),
             "argv": ["/w/a.stl"], "cwd": str(ROOT), "env": dict(self.env),
         }
 

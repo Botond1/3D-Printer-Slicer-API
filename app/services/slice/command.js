@@ -323,9 +323,14 @@ function stopHelperZygote() {
     defaultHelperZygote.stop();
 }
 
-/** Operator view of the helper fork server. */
+/**
+ * Operator view of the helper fork server. Null while the switch is off: the
+ * /operations/readiness body then keeps its 3.10.0 shape exactly (the image
+ * gates check that body key by key).
+ */
 function getHelperZygoteStatus() {
-    return defaultHelperZygote.status();
+    const status = defaultHelperZygote.status();
+    return status && status.mode === 'on' ? status : null;
 }
 
 /**

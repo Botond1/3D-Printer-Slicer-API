@@ -40,7 +40,7 @@ test.after(() => clearInterval(KEEP_ALIVE));
 const PYTHON = '/usr/bin/python3';
 const INSPECT = path.join(APPLICATION_ROOT, 'inspect_mesh.py');
 const CHILD_ENV = Object.freeze({ PATH: '/bin', PYTHONUNBUFFERED: '1' });
-const TOKEN = 'a'.repeat(32);
+const LAUNCH_TAG = 'a'.repeat(32);
 /** What `helper_zygote.py --facts` prints for a fresh interpreter (no numpy loaded). */
 const FRESH_FACTS = Object.freeze({
     py_subnormal_operand: true,
@@ -72,11 +72,11 @@ test('the default is off in the shipped example configuration', () => {
 });
 
 test('a launch request encodes to one JSON line and refuses malformed fields', () => {
-    const line = encodeLaunchRequest({ id: 7, token: TOKEN, script: INSPECT, argv: ['/w/a.stl'], cwd: '/app', env: { A: 1 } });
+    const line = encodeLaunchRequest({ id: 7, token: LAUNCH_TAG, script: INSPECT, argv: ['/w/a.stl'], cwd: '/app', env: { A: 1 } });
     assert.ok(line.endsWith('\n'));
     assert.equal(line.indexOf('\n'), line.length - 1);
-    assert.deepEqual(JSON.parse(line), { id: 7, token: TOKEN, script: INSPECT, argv: ['/w/a.stl'], cwd: '/app', env: { A: '1' } });
-    const base = { id: 1, token: TOKEN, script: INSPECT, argv: [], cwd: '/app', env: {} };
+    assert.deepEqual(JSON.parse(line), { id: 7, token: LAUNCH_TAG, script: INSPECT, argv: ['/w/a.stl'], cwd: '/app', env: { A: '1' } });
+    const base = { id: 1, token: LAUNCH_TAG, script: INSPECT, argv: [], cwd: '/app', env: {} };
     for (const broken of [
         { id: -1 }, { id: 1.5 }, { token: 'A'.repeat(32) }, { token: 'a'.repeat(31) }, { script: 'inspect_mesh.py' },
         { argv: [1] }, { argv: 'x' }, { cwd: '' }, { env: null }, { argv: ['a\0b'] }, { env: { A: 'x\0' } }
@@ -89,10 +89,10 @@ test('a launch request encodes to one JSON line and refuses malformed fields', (
 
 test('a hello is 32 hex characters and one kind letter', () => {
     assert.equal(HELLO_LENGTH, 33);
-    assert.deepEqual(parseHello(Buffer.from(`${TOKEN}o`)), { token: TOKEN, kind: 'stdout' });
-    assert.deepEqual(parseHello(Buffer.from(`${TOKEN}e`)), { token: TOKEN, kind: 'stderr' });
-    assert.deepEqual(parseHello(Buffer.from(`${TOKEN}s`)), { token: TOKEN, kind: 'status' });
-    for (const bad of [`${TOKEN}x`, `${'A'.repeat(32)}o`, `${TOKEN}`, `${TOKEN}oo`, `${'g'.repeat(32)}o`]) {
+    assert.deepEqual(parseHello(Buffer.from(`${LAUNCH_TAG}o`)), { token: LAUNCH_TAG, kind: 'stdout' });
+    assert.deepEqual(parseHello(Buffer.from(`${LAUNCH_TAG}e`)), { token: LAUNCH_TAG, kind: 'stderr' });
+    assert.deepEqual(parseHello(Buffer.from(`${LAUNCH_TAG}s`)), { token: LAUNCH_TAG, kind: 'status' });
+    for (const bad of [`${LAUNCH_TAG}x`, `${'A'.repeat(32)}o`, `${LAUNCH_TAG}`, `${LAUNCH_TAG}oo`, `${'g'.repeat(32)}o`]) {
         assert.equal(parseHello(Buffer.from(bad)), null, bad);
     }
 });
@@ -1214,4 +1214,21 @@ test('a shared abort reason is never marked via the zygote (N5)', async () => {
         console.info = original;
         zygote.stop();
     }
+});
+
+test('with the switch off the operator status is null, so the readiness body keeps its 3.10.0 keys', () => {
+    assert.equal(process.env.PYTHON_HELPER_ZYGOTE === undefined || process.env.PYTHON_HELPER_ZYGOTE === 'off', true,
+        'this suite runs with the switch unset');
+    const command = require(path.join(APPLICATION_ROOT, 'services', 'slice', 'command.js'));
+    const { createReadinessService } = require(path.join(APPLICATION_ROOT, 'services', 'readiness.service.js'));
+    assert.equal(command.getHelperZygoteStatus(), null);
+    const body = createReadinessService({
+        getNativeRuntimeStatus: () => ({ available: true, quarantined: false }),
+        probes: { queue: () => true, storage: () => true, retention: () => true, pricing: () => true, config: () => true },
+        cacheMs: 0,
+        getHelperZygoteStatus: command.getHelperZygoteStatus
+    }).getStatus();
+    assert.equal('helperZygote' in body, false);
+    const source = fs.readFileSync(path.join(APPLICATION_ROOT, 'services', 'slice', 'command.js'), 'utf8');
+    assert.match(source, /status\.mode === 'on' \? status : null/);
 });
