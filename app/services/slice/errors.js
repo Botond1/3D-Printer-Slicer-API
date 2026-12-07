@@ -55,7 +55,9 @@ function reportNativeFailure(err) {
             ...facts,
             bambu_return_code: Number.isInteger(bambu?.returnCode) ? bambu.returnCode : null,
             bambu_error: typeof bambu?.errorString === 'string' && bambu.errorString ? bambu.errorString : null,
-            stderr_tail: printableStderrTail(err.stderr)
+            stderr_tail: printableStderrTail(err.stderr),
+            // A helper served by the Python fork server (PYTHON_HELPER_ZYGOTE).
+            ...(err.via === 'zygote' ? { via: 'zygote' } : {})
         }
     });
     return { exit_code: facts.exit_code, signal: facts.signal, killed_by_system: killedBySystem };

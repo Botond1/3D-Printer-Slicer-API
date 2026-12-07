@@ -83,8 +83,6 @@ function wrapperExecFailure(wrapped, code, signal, stderr) {
  * @returns {import('node:child_process').ChildProcess} Spawned child.
  */
 function spawnFile(file, args = [], options = {}, callback = () => {}) {
-    const maxBuffer = resolveMaxBuffer(options.maxBuffer);
-    const wrapped = normalizeWrapped(options.wrapped);
     const child = spawn(file, args, {
         cwd: options.cwd,
         env: options.env,
@@ -92,6 +90,26 @@ function spawnFile(file, args = [], options = {}, callback = () => {}) {
         detached: options.detached === true,
         windowsHide: options.windowsHide === true
     });
+    return attachExecFileSemantics(child, file, args, options, callback);
+}
+
+/**
+ * The execFile contract of `spawnFile` over an already started child: utf8
+ * buffering of `child.stdout`/`child.stderr` under `maxBuffer`, the overflow
+ * cut (SIGTERM to the direct child through `child.kill`), the `Command failed`
+ * error with `code`/`killed`/`signal`/`cmd`, and one callback on `close` or
+ * `error`. Shared by the direct spawn and the helper fork server (3.11.x), so
+ * both report a helper's output and exit exactly alike.
+ * @param {import('node:events').EventEmitter & {stdout?: import('node:stream').Readable, stderr?: import('node:stream').Readable, kill: (signal?: string) => boolean, killed?: boolean}} child Started child.
+ * @param {string} file Executable path as the error names it.
+ * @param {string[]} [args] Arguments as the error names them.
+ * @param {{maxBuffer?: number, wrapped?: {file: string, args: string[]}}} [options] Output options.
+ * @param {(error: Error|null, stdout: string, stderr: string) => void} callback Completion callback.
+ * @returns {typeof child} The same child.
+ */
+function attachExecFileSemantics(child, file, args = [], options = {}, callback = () => {}) {
+    const maxBuffer = resolveMaxBuffer(options.maxBuffer);
+    const wrapped = normalizeWrapped(options.wrapped);
     const chunks = { stdout: [], stderr: [] };
     const lengths = { stdout: 0, stderr: 0 };
     let killed = false;
@@ -173,6 +191,7 @@ function spawnFile(file, args = [], options = {}, callback = () => {}) {
 
 module.exports = {
     DEFAULT_MAX_BUFFER_BYTES,
+    attachExecFileSemantics,
     spawnFile,
     wrapperExecFailure
 };

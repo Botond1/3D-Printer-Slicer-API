@@ -106,10 +106,13 @@ function readAdvisory(options) {
     const identity = readSeam(options.getNativeIdentityStatus);
     const keyRingReasons = reasonList(readSeam(options.getKeyRingReasons));
     const childOomWrapper = readSeam(options.getChildOomWrapperStatus);
+    // 3.11.x: the Python helper fork server (PYTHON_HELPER_ZYGOTE); advisory only.
+    const helperZygote = readSeam(options.getHelperZygoteStatus);
     const identityReasons = reasonList(identity?.reasons);
     return {
         identity,
         childOomWrapper,
+        helperZygote,
         identityChanged: identityReasons.includes('NATIVE_IDENTITY_CHANGED'),
         reasons: Object.freeze([...new Set([...identityReasons, ...keyRingReasons])])
     };
@@ -228,7 +231,8 @@ function createReadinessService(options = {}) {
             ...(slicerRuntime ? { slicerRuntime } : {}),
             ...(advisory.reasons.length ? { advisoryReasonCodes: advisory.reasons } : {}),
             ...(advisory.identity ? { nativeIdentity: advisory.identity } : {}),
-            ...(advisory.childOomWrapper ? { childOomWrapper: advisory.childOomWrapper } : {})
+            ...(advisory.childOomWrapper ? { childOomWrapper: advisory.childOomWrapper } : {}),
+            ...(advisory.helperZygote ? { helperZygote: advisory.helperZygote } : {})
         });
     }
 

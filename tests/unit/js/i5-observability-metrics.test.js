@@ -59,8 +59,9 @@ test('structured events enforce schema, correlation identifiers, bounds, and fix
     });
     assert.equal(Object.isFrozen(entries[0]), true);
     // 3.8.2 added async.retry_alone and native.failure_detail; 3.9.0 added
-    // eleven identity/auth/runtime/export names; still a fixed, bounded vocabulary.
-    assert.ok(EVENT_NAMES.length <= 47);
+    // eleven identity/auth/runtime/export names, 3.11.x runtime.helper_zygote;
+    // still a fixed, bounded vocabulary.
+    assert.ok(EVENT_NAMES.length <= 48);
     assert.equal(new Set(EVENT_NAMES).size, EVENT_NAMES.length);
 });
 
