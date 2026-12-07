@@ -172,6 +172,22 @@ def _three_mf_local(tag):
     return str(tag).rsplit("}", 1)[-1]
 
 
+def _three_mf_drop_finished_siblings(element):
+    """Detach the siblings before ``element`` from its parent.
+
+    Every one of them has already ended and been read; nothing reads it again.
+    Kept attached, the cleared vertices and triangles of one mesh pile up under
+    one parent and the parse slows down superlinearly with their number (a
+    500 000-triangle part took minutes). The root element has no parent; its
+    only siblings are document-level processing instructions, left alone.
+    """
+    parent = element.getparent()
+    if parent is None:
+        return
+    while element.getprevious() is not None:
+        del parent[0]
+
+
 def _parse_three_mf_part(data, with_geometry=True):
     """Stream one ``.model`` part. Entities are refused; nothing is resolved."""
     import numpy as np
@@ -204,12 +220,14 @@ def _parse_three_mf_part(data, with_geometry=True):
                 if with_geometry:
                     vertices.append((float(element.get("x")), float(element.get("y")), float(element.get("z"))))
                 element.clear()
+                _three_mf_drop_finished_siblings(element)
             elif tag == "triangle":
                 if with_geometry:
                     faces.append((int(element.get("v1")), int(element.get("v2")), int(element.get("v3"))))
                 else:
                     faces.append(None)
                 element.clear()
+                _three_mf_drop_finished_siblings(element)
             elif tag == "component" and current is not None and current["components"] is not None:
                 current["components"].append((_three_mf_path_attribute(element), element.get("objectid"),
                                               _three_mf_matrix(element.get("transform"))))

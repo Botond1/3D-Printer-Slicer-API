@@ -81,7 +81,7 @@ test('the document is the §2.1 shape, mirrored from the resolved policies', asy
         'export', 'deletion', 'fast_lane', 'archive_limits'
     ]);
     assert.equal(document.schema, 'r3d-slicer-capabilities-v1');
-    assert.equal(document.service_version, '3.10.0');
+    assert.equal(document.service_version, '3.11.0');
     assert.deepEqual(document.fast_lane, { enabled: true, max_upload_bytes: 2_500_084, formats: ['stl'], max_concurrent: 1 });
     assert.equal(document.async_contract, 1);
     assert.deepEqual(document.measurement_generation, { bambu: GENERATION });

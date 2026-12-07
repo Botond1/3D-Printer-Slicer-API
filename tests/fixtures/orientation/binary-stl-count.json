@@ -1,0 +1,15 @@
+{
+  "schema": "r3d-binary-stl-count-v1",
+  "about": "The binary STL header rule shared by orient.py's _binary_stl_triangle_count and input-processing.js's binaryStlTriangleCount (3.11.0). Each case builds a file of `length` zero bytes, writes `header` (latin1) at byte 0 and, when `count` is given, `count` as uint32 little-endian at bytes 80..84; a `text` case is that exact text. `expected` is the count both rules return (null = not a binary STL whose length agrees).",
+  "cases": [
+    { "name": "valid, twelve triangles", "length": 684, "header": "binary", "count": 12, "expected": 12 },
+    { "name": "84 bytes declaring zero triangles", "length": 84, "header": "binary", "count": 0, "expected": 0 },
+    { "name": "solid header with a binary length", "length": 234, "header": "solid name", "count": 3, "expected": 3 },
+    { "name": "one byte short", "length": 683, "header": "binary", "count": 12, "expected": null },
+    { "name": "one byte long", "length": 685, "header": "binary", "count": 12, "expected": null },
+    { "name": "83 bytes", "length": 83, "header": "", "expected": null },
+    { "name": "empty", "length": 0, "header": "", "expected": null },
+    { "name": "count 0xFFFFFFFF in a short file", "length": 84, "header": "", "count": 4294967295, "expected": null },
+    { "name": "ascii", "text": "solid x\nendsolid x\n", "expected": null }
+  ]
+}

@@ -21,7 +21,8 @@
  *   ready <seconds> [A|B]
  *   export <run>                    (side B)
  *   delete-artifact                 (side B)
- *   compare
+ *   compare [X Y]                   (3.11.0: sides, AB_GENERATION_MOVES=1)
+ *   golden-values <A|B|C>           (3.11.0)
  *
  * Exit codes: 0 ok · 1 identity difference (compare) · 2 usage / config / IO ·
  * 3 network error, timeout or unexpected status recorded · 4 a threshold or
@@ -35,6 +36,7 @@
  *   AB_CASE_TIMEOUT_SEC (600) AB_WAIT_SEC (1800) AB_FORCE (unset)
  *   AB_EXPORT_NEGATIVE_CASES (tiltbar-preserve-0-0-0,block-preserve-37-0-0)
  *   AB_SYNC_EXPORT_CASE (cube-p1s-pla-l02)  AB_DELETE_CASE (cube-p1s-pla-l02)
+ *   AB_CAPABILITIES_EXPECT (unset: 404 on A, 200 otherwise)  AB_GENERATION_MOVES (unset)
  */
 
 const http = require('http');
@@ -384,8 +386,9 @@ function parseListFlag(args, flag) {
 }
 
 function requireSide(value) {
-    if (value !== 'A' && value !== 'B') {
-        warn('STOP side must be A or B');
+    // C (3.11.0): side B plus an environment switch (PYTHON_HELPER_ZYGOTE=on)
+    if (value !== 'A' && value !== 'B' && value !== 'C') {
+        warn('STOP side must be A, B or C');
         process.exit(EXIT.USAGE);
     }
     return value;
@@ -473,7 +476,8 @@ async function cmdCapabilities(args) {
     const side = requireSide(args[0] || process.env.AB_SIDE);
     const res = await request({ method: 'GET', urlPath: '/capabilities', headers: { 'x-slicer-api-key': sliceKey(), 'X-Request-Id': requestId(side, 'cap') } });
     const body = parseBody(res);
-    const expected = side === 'A' ? 404 : 200;
+    // 3.11.0: both sides are 3.10.0 or later, so AB_CAPABILITIES_EXPECT=200 overrides the 3.8.3-era 404 on A
+    const expected = process.env.AB_CAPABILITIES_EXPECT ? Number(process.env.AB_CAPABILITIES_EXPECT) : (side === 'A' ? 404 : 200);
     const record = { side, at: nowIso(), status: res.status, expected_status: expected, error: res.error, elapsed_ms: res.elapsedMs,
         headers: keptHeaders(res.headers), body };
     writeJson(path.join(CFG.out, side, 'capabilities.json'), record);
@@ -1165,10 +1169,32 @@ function factBand(aValues, w = 0.01) {
     return { min, max, spread, widen, low: min * (1 - widen), high: max * (1 + widen) };
 }
 
-function cmdCompare() {
-    const A = loadSide('A');
-    const B = loadSide('B');
-    if (!A.size || !B.size) { warn(`STOP need case records under ${CFG.out}/A/run*/ and ${CFG.out}/B/run*/`); return EXIT.USAGE; }
+/**
+ * A catalogue body with the fields a deliberate generation release moves taken out:
+ * every row's measurement_generation, the top-level catalogue_sha256 and service_version.
+ */
+function generationNeutralBody(buffer) {
+    const body = JSON.parse(buffer.toString('utf8'));
+    delete body.catalogue_sha256;
+    delete body.service_version;
+    if (Array.isArray(body.profiles)) for (const row of body.profiles) if (row && typeof row === 'object') delete row.measurement_generation;
+    return canonical(body);
+}
+
+/**
+ * compare [X Y] (default A B). With AB_GENERATION_MOVES=1 (3.11.0, a deliberate
+ * generation release) measurement_generation and service_version are not identity
+ * differences between the two sides, but each side must carry ONE generation and
+ * the two must differ; every other identity field must be equal.
+ */
+function cmdCompare(args = []) {
+    const [X, Y] = args.length ? [requireSide(args[0]), requireSide(args[1])] : ['A', 'B'];
+    if (X === Y) { warn('STOP compare needs two different sides'); return EXIT.USAGE; }
+    const generationMoves = process.env.AB_GENERATION_MOVES === '1';
+    const A = loadSide(X);
+    const B = loadSide(Y);
+    if (!A.size || !B.size) { warn(`STOP need case records under ${CFG.out}/${X}/run*/ and ${CFG.out}/${Y}/run*/`); return EXIT.USAGE; }
+    const generations = { [X]: new Set(), [Y]: new Set() };
     const ids = [...new Set([...A.keys(), ...B.keys()])].sort();
     const rows = [];
     let identityDiffs = 0;
@@ -1177,13 +1203,20 @@ function cmdCompare() {
         const a = A.get(id) || [];
         const b = B.get(id) || [];
         const c = (a[0] || b[0]).case;
-        const row = { case: id, expectDiffers: Boolean(c.expectDiffers), runs: { A: a.map((r) => r.run), B: b.map((r) => r.run) },
+        const row = { case: id, expectDiffers: Boolean(c.expectDiffers), runs: { A: a.map((r) => r.run), B: b.map((r) => r.run) }, sides: [X, Y],
             identity_diffs: [], outcome_equal: null, facts: {}, problems: [] };
         if (!a.length || !b.length) row.problems.push(`missing runs (A ${a.length}, B ${b.length})`);
         const runErrors = [...a, ...b].filter((r) => !isAnswered(r));
         if (runErrors.length) row.problems.push(`run errors: ${runErrors.map((r) => `${r.side}${r.run}:${r.outcome}`).join(' ')}`);
         const all = [...a, ...b];
         const identities = all.map(identityOf);
+        if (generationMoves) {
+            all.forEach((r, i) => {
+                const g = identities[i].measurement_generation;
+                if (g !== undefined && g !== null) generations[r.side].add(g);
+                delete identities[i].measurement_generation;
+            });
+        }
         const keys = [...new Set(identities.flatMap((x) => Object.keys(x)))].sort();
         for (const k of keys) {
             const values = new Set(identities.map((x) => canonical(x[k])));
@@ -1225,21 +1258,36 @@ function cmdCompare() {
     }
     const catalogue = {};
     for (const label of ['v2', 'v3']) {
-        const metaA = path.join(CFG.out, 'A', `catalogue-${label}.meta.json`);
-        const metaB = path.join(CFG.out, 'B', `catalogue-${label}.meta.json`);
+        const metaA = path.join(CFG.out, X, `catalogue-${label}.meta.json`);
+        const metaB = path.join(CFG.out, Y, `catalogue-${label}.meta.json`);
         if (fs.existsSync(metaA) && fs.existsSync(metaB)) {
             const ma = readJson(metaA);
             const mb = readJson(metaB);
-            catalogue[label] = { A: ma.body_sha256, B: mb.body_sha256, equal: ma.body_sha256 === mb.body_sha256 && ma.status === 200 && mb.status === 200,
+            let equal = ma.body_sha256 === mb.body_sha256 && ma.status === 200 && mb.status === 200;
+            let basis = 'body bytes';
+            if (generationMoves && ma.status === 200 && mb.status === 200) {
+                basis = 'body without measurement_generation, catalogue_sha256, service_version';
+                equal = generationNeutralBody(fs.readFileSync(path.join(CFG.out, X, `catalogue-${label}.body`)))
+                    === generationNeutralBody(fs.readFileSync(path.join(CFG.out, Y, `catalogue-${label}.body`)));
+            }
+            catalogue[label] = { [X]: ma.body_sha256, [Y]: mb.body_sha256, equal, basis,
                 catalogue_sha256_equal: ma.catalogue_sha256 === mb.catalogue_sha256 };
             if (!catalogue[label].equal) identityDiffs += 1;
         } else {
             catalogue[label] = { missing: true };
         }
     }
-    const summary = { cases: rows.length, equal: rows.filter((r) => r.verdict === 'equal').length, identity_differences: identityDiffs,
+    let generation = null;
+    if (generationMoves) {
+        const gx = [...generations[X]];
+        const gy = [...generations[Y]];
+        generation = { [X]: gx, [Y]: gy, ok: gx.length === 1 && gy.length === 1 && gx[0] !== gy[0] };
+        if (!generation.ok) identityDiffs += 1;
+    }
+    const summary = { sides: [X, Y], generation_moves: generationMoves, generation, cases: rows.length, equal: rows.filter((r) => r.verdict === 'equal').length, identity_differences: identityDiffs,
         other_differences: factDiffs, expected_differences: rows.filter((r) => r.expectDiffers).map((r) => `${r.case}: ${r.verdict}`), catalogue };
-    writeJson(path.join(CFG.out, 'compare.json'), { schema: 'r3d-s390-ab-compare-v1', at: nowIso(), summary, rows });
+    const compareFile = X === 'A' && Y === 'B' ? 'compare.json' : `compare-${X}-${Y}.json`;
+    writeJson(path.join(CFG.out, compareFile), { schema: 'r3d-s390-ab-compare-v1', at: nowIso(), summary, rows });
     const pad = (s, n) => String(s).padEnd(n).slice(0, n);
     say(`${pad('case', 28)} ${pad('runs A/B', 9)} ${pad('status/code', 34)} ${pad('time A[min,max] B', 30)} ${pad('grams A[min,max] B', 30)} verdict`);
     for (const r of rows) {
@@ -1247,9 +1295,58 @@ function cmdCompare() {
         say(`${pad(r.case, 28)} ${pad(`${r.runs.A.length}/${r.runs.B.length}`, 9)} ${pad(`${r.outcome.result_status} ${r.outcome.errorCode || ''}${r.outcome_equal ? '' : ' (differs)'}`, 34)} ${pad(f('print_time_seconds'), 30)} ${pad(f('material_used_g'), 30)} ${r.verdict}${r.identity_diffs.length ? ` [${r.identity_diffs.map((d) => d.field).join(', ')}]` : ''}${r.problems.length ? ` {${r.problems.join('; ')}}` : ''}`);
     }
     say(`catalogue: ${JSON.stringify(catalogue)}`);
+    if (generation) say(`generation: ${JSON.stringify(generation)}`);
     say(JSON.stringify({ cases: summary.cases, equal: summary.equal, identity_differences: identityDiffs, other_differences: factDiffs }));
     if (identityDiffs) return EXIT.IDENTITY;
     return factDiffs ? EXIT.FACTS : EXIT.OK;
+}
+
+// ------------------------------------------------------------------ golden values (3.11.0)
+
+const GOLDEN_IDENTITY_KEYS = ['measurement_generation', 'engine_version', 'engine_build_sha256', 'profile_bundle_sha256', 'effective_profile_sha256'];
+
+/**
+ * golden-values <side>: from the side's catalogue and capabilities answers already
+ * in /out/<side>, print the values tests/golden/catalogue-3.11.0.json and
+ * CATALOGUE_SHA256_3_11_0 need, and write the rows' identity keys to
+ * /out/<side>/golden-rows.json for a diff against the golden file's rows.
+ */
+function cmdGoldenValues(args) {
+    const side = requireSide(args[0]);
+    const dir = path.join(CFG.out, side);
+    const out = { side, at: nowIso() };
+    const rows = {};
+    const gens = new Set();
+    for (const label of ['v2', 'v3']) {
+        const metaFile = path.join(dir, `catalogue-${label}.meta.json`);
+        const bodyFile = path.join(dir, `catalogue-${label}.body`);
+        if (!fs.existsSync(metaFile) || !fs.existsSync(bodyFile)) { warn(`STOP run catalogue ${side} first (${metaFile})`); return EXIT.USAGE; }
+        const meta = readJson(metaFile);
+        const raw = fs.readFileSync(bodyFile);
+        if (meta.status !== 200 || sha256(raw) !== meta.body_sha256) { warn(`STOP catalogue ${label} of side ${side} is not a clean 200 answer`); return EXIT.EXPECTATION; }
+        const body = JSON.parse(raw.toString('utf8'));
+        out[label] = { schema: body.schema ?? null, catalogue_sha256: body.catalogue_sha256 ?? null, body_sha256: meta.body_sha256,
+            body_bytes: raw.length, row_count: Array.isArray(body.profiles) ? body.profiles.length : null };
+        rows[label] = (body.profiles || []).map((row) => {
+            const kept = { id: row.id };
+            for (const key of GOLDEN_IDENTITY_KEYS) if (Object.prototype.hasOwnProperty.call(row, key)) kept[key] = row[key];
+            if (row.measurement_generation) gens.add(row.measurement_generation);
+            return kept;
+        });
+    }
+    const capFile = path.join(dir, 'capabilities.json');
+    const cap = fs.existsSync(capFile) ? readJson(capFile).body || {} : {};
+    out.measurement_generation = { catalogue_rows: [...gens], capabilities: cap.measurement_generation?.bambu ?? null };
+    out.service_version = cap.service_version ?? null;
+    writeJson(path.join(dir, 'golden-values.json'), out);
+    writeJson(path.join(dir, 'golden-rows.json'), rows);
+    say(JSON.stringify(out, null, 2));
+    say(`paste: const CATALOGUE_SHA256_3_11_0 = Object.freeze({ v2: '${out.v2.catalogue_sha256}', v3: '${out.v3.catalogue_sha256}' });`);
+    say(`paste: catalogue-3.11.0.json v2.catalogue_sha256 ${out.v2.catalogue_sha256} v2.body_sha256 ${out.v2.body_sha256} v2.body_bytes ${out.v2.body_bytes}`);
+    say(`paste: catalogue-3.11.0.json v3.catalogue_sha256 ${out.v3.catalogue_sha256} v3.body_sha256 ${out.v3.body_sha256} v3.body_bytes ${out.v3.body_bytes}`);
+    const one = gens.size === 1 && out.measurement_generation.capabilities === [...gens][0];
+    say(one ? `measurement_generation ${[...gens][0]} (rows and capabilities agree)` : 'STOP the rows and capabilities do not carry one generation');
+    return one ? EXIT.OK : EXIT.EXPECTATION;
 }
 
 // ------------------------------------------------------------------ main
@@ -1262,7 +1359,8 @@ const USAGE = `usage: ab-client.js <subcommand>
   ready <seconds> [A|B]
   export <run>
   delete-artifact
-  compare`;
+  compare [X Y]                   (default A B; AB_GENERATION_MOVES=1 for a generation release)
+  golden-values <A|B|C>`;
 
 async function main() {
     const [cmd, ...args] = process.argv.slice(2);
@@ -1275,6 +1373,7 @@ async function main() {
         case 'export': return cmdExport(args);
         case 'delete-artifact': return cmdDeleteArtifact(args);
         case 'compare': return cmdCompare(args);
+        case 'golden-values': return cmdGoldenValues(args);
         default:
             warn(USAGE);
             return EXIT.USAGE;

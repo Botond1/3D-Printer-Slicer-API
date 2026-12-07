@@ -38,7 +38,9 @@ function validateConcurrencySources(sources) {
         /queue\.maxConcurrent >= MAX_CONCURRENT_SLICES_RANGE\.min/);
     assert.match(sources.readiness,
         /queue\.maxConcurrent <= MAX_CONCURRENT_SLICES_RANGE\.max/);
-    assert.match(sources.readiness, /queue\.activeJobs <= queue\.maxConcurrent/);
+    // 3.11.0: exactly one extra active job, and only while the fast lane's job runs
+    assert.match(sources.readiness,
+        /queue\.activeJobs <= queue\.maxConcurrent \+ \(queue\.fastLaneActive === true \? 1 : 0\)/);
 }
 
 test('concurrency and quarantine mutations fail the direct-source contract', async (t) => {
@@ -79,7 +81,11 @@ test('concurrency and quarantine mutations fail the direct-source contract', asy
         ['readiness lower bound removed', 'readiness',
             'queue.maxConcurrent >= MAX_CONCURRENT_SLICES_RANGE.min', 'true'],
         ['readiness active cap removed', 'readiness',
-            'queue.activeJobs <= queue.maxConcurrent', 'true']
+            'queue.activeJobs <= queue.maxConcurrent', 'true'],
+        ['readiness admits two lane jobs', 'readiness',
+            '(queue.fastLaneActive === true ? 1 : 0)', '(queue.fastLaneActive === true ? 2 : 0)'],
+        ['readiness admits an extra job without the lane', 'readiness',
+            '(queue.fastLaneActive === true ? 1 : 0)', '(queue.fastLaneActive === true ? 1 : 1)']
     ];
     for (const [name, key, from, to] of cases) await t.test(name, () => {
         assert.ok(sources[key].includes(from), `missing mutation anchor: ${name}`);

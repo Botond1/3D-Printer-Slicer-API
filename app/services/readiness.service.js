@@ -176,7 +176,9 @@ function createReadinessService(options = {}) {
                 && Number.isSafeInteger(queue.maxConcurrent)
                 && queue.maxConcurrent >= MAX_CONCURRENT_SLICES_RANGE.min
                 && queue.maxConcurrent <= MAX_CONCURRENT_SLICES_RANGE.max
-                && queue.activeJobs <= queue.maxConcurrent
+                // 3.11.0: the fast lane's one job (3.10.0) runs beyond the
+                // normal slots and is counted in `activeJobs`.
+                && queue.activeJobs <= queue.maxConcurrent + (queue.fastLaneActive === true ? 1 : 0)
                 && Number.isSafeInteger(queue.maxQueueLength)
                 && queue.maxQueueLength > 0
                 && queue.acceptingJobs === true

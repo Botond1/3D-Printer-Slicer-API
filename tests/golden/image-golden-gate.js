@@ -3,14 +3,14 @@
 /**
  * The 3.9.0 image golden gate (§4.11, §7): inside the exact built image,
  *  1. recompute the 23-file processing digest from `/app/<name>` and compare
- *     it with `generation-inputs-3.10.0.json`;
+ *     it with `generation-inputs-3.11.0.json`;
  *  2. compare `python -m pip freeze --all` (without pip, setuptools, wheel)
  *     with `python-geometry-stack-3.8.3.txt`;
  *  3. require `choom` on the image PATH (§4.6);
  *  4. start the image with throwaway keys and no network, read `GET /profiles`
  *     and `GET /profiles?contract=material-v1` from inside, and compare both
  *     `catalogue_sha256` values and every row's identity with
- *     `catalogue-3.10.0.json`;
+ *     `catalogue-3.11.0.json`;
  *  5. when the image answers `GET /capabilities` with export enabled, export
  *     a synthetic 40 mm cube (`preserve`) and check the body's sha256 against
  *     `X-R3D-Export-Sha256` (3.8.x answers 404: not applicable).
@@ -40,9 +40,9 @@ function readGolden(name) {
 
 function loadGoldens() {
     return {
-        generation: JSON.parse(readGolden('generation-inputs-3.10.0.json')),
+        generation: JSON.parse(readGolden('generation-inputs-3.11.0.json')),
         freeze: readGolden('python-geometry-stack-3.8.3.txt'),
-        catalogue: JSON.parse(readGolden('catalogue-3.10.0.json'))
+        catalogue: JSON.parse(readGolden('catalogue-3.11.0.json'))
     };
 }
 
@@ -357,7 +357,7 @@ if (require.main === module) {
             failures = [error.message];
         }
         const summary = failures.length === 0
-            ? '\n### Generation, Python stack and catalogue goldens\n\nThe image equals the goldens (3.10.0 processing digest and catalogue, 3.8.3 pip freeze; catalogue identities); choom present.\n'
+            ? '\n### Generation, Python stack and catalogue goldens\n\nThe image equals the goldens (3.11.0 processing digest and catalogue, 3.8.3 pip freeze; catalogue identities); choom present.\n'
             : `\n### Generation, Python stack and catalogue goldens\n\nFAILED:\n${failures.map((reason) => `- ${reason.replace(/[`|<>]/g, '?')}`).join('\n')}\n`;
         if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
         for (const reason of failures) console.error(reason);
