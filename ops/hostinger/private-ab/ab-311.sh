@@ -50,7 +50,7 @@ offline() { # offline <entrypoint> <args...>: no network, writes only where moun
     -v "$AB":/client:ro -v "$WORK/corpus":/corpus -v "$WORK/out":/out \
     --entrypoint "$1" "$IMG" "${@:2}"
 }
-step() { echo "=== $(date -u +%H:%M:%S) $*"; "$@"; local rc=$?; echo "=== exit $rc ($1 $2 $3 $4)"; return $rc; }
+step() { echo "=== $(date -u +%H:%M:%S) $*"; "$@"; local rc=$?; echo "=== exit $rc ($1 ${2:-} ${3:-} ${4:-})"; return $rc; }
 state() { docker inspect -f '{{.State.Status}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' $PRIV; }
 peak() { cat "/sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' $PRIV).scope/memory.peak" 2>/dev/null; }
 wait_healthy() { for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' $PRIV 2>/dev/null)" = "healthy" ] && return 0; sleep 5; done; return 1; }
