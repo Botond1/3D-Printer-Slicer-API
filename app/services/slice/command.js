@@ -11,6 +11,7 @@ const { parseBoundedPositiveInt } = require('./number-utils');
 const { createChildEnvironment } = require('./child-environment');
 const { createProcessTreeTerminator } = require('./process-tree');
 const { resolvePythonHelper } = require('./helper-paths');
+const { createHelperZygote } = require('./helper-zygote');
 const { quarantineNativeRuntime } = require('./native-runtime-status');
 const { nativeFinished, nativeStarted, recordNativeQuarantine } = require('../observability/metrics');
 const { emitEvent } = require('../observability/events');
@@ -301,6 +302,33 @@ function wrapCommand(wrapperState, executable, args) {
 const defaultOomWrapper = createOomWrapper();
 
 /**
+ * The process-wide Python helper fork server (`PYTHON_HELPER_ZYGOTE=on|off`,
+ * default off). It is started under the same `choom` verdict a helper spawn
+ * gets, so every forked helper inherits the same OOM score.
+ */
+const defaultHelperZygote = createHelperZygote({ oomWrapper: defaultOomWrapper, wrapCommand });
+
+/**
+ * Start the helper fork server when the switch is on (server boot; idempotent,
+ * never rejects). With the switch off, on win32 or on any failure, helpers keep
+ * the direct spawn. Readiness never depends on it.
+ * @returns {Promise<void>}
+ */
+function startHelperZygote() {
+    return defaultHelperZygote.start();
+}
+
+/** Stop the helper fork server (shutdown); running helpers finish as they are. */
+function stopHelperZygote() {
+    defaultHelperZygote.stop();
+}
+
+/** Operator view of the helper fork server. */
+function getHelperZygoteStatus() {
+    return defaultHelperZygote.status();
+}
+
+/**
  * Run the wrapper's startup self-test now (idempotent) and return its verdict.
  * The first command would run it otherwise; server startup calls this so the
  * verdict and any `runtime.limits_unavailable` event come before traffic.
@@ -421,13 +449,16 @@ function nativeErrorCode(outcome, error) {
 }
 
 class CommandExecution {
-    constructor(dependencies, executable, args, signal, timeoutMs, wrapperState = null) {
+    constructor(dependencies, executable, args, signal, timeoutMs, wrapperState = null, forked = null) {
         this.dependencies = dependencies;
         this.executable = executable;
         this.args = args;
         this.signal = signal;
         this.timeoutMs = timeoutMs;
         this.wrapperState = wrapperState;
+        // A helper the fork server already started but holds before its first
+        // instruction (PYTHON_HELPER_ZYGOTE): `spawn()` releases it.
+        this.forked = forked;
         this.onAbort = this.onAbort.bind(this);
     }
 
@@ -436,7 +467,11 @@ class CommandExecution {
             this.resolve = resolve;
             this.reject = reject;
             this.signal?.addEventListener('abort', this.onAbort, { once: true });
-            if (this.signal?.aborted) return this.settle(reject, abortReason(this.signal));
+            if (this.signal?.aborted) {
+                // As before the fork server: an aborted call runs nothing.
+                this.forked?.discard();
+                return this.settle(reject, abortReason(this.signal));
+            }
             try {
                 this.spawn();
             } catch (error) {
@@ -449,6 +484,19 @@ class CommandExecution {
 
     spawn() {
         const { execute, platform, environmentFactory } = this.dependencies;
+        const onOutcome = (error, stdout = '', stderr = '') => {
+            this.commandOutcome = { error, stdout, stderr };
+            this.maybeSettle();
+        };
+        if (this.forked) {
+            // Same output, buffer and failure contract as the spawn below; the
+            // child already runs under the wrapper and environment the zygote
+            // was started with (equal to this call's, checked at launch).
+            this.child = this.forked.attach(this.executable, this.args, {
+                maxBuffer: this.dependencies.maxBuffer
+            }, onOutcome);
+            return;
+        }
         // The budget was chosen from the original argv; only the spawn is wrapped.
         const command = wrapCommand(this.wrapperState, this.executable, this.args);
         const spawnOptions = {
@@ -459,10 +507,7 @@ class CommandExecution {
             windowsHide: true
         };
         if (command.wrapped) spawnOptions.wrapped = command.wrapped;
-        this.child = execute(command.file, command.args, spawnOptions, (error, stdout = '', stderr = '') => {
-            this.commandOutcome = { error, stdout, stderr };
-            this.maybeSettle();
-        });
+        this.child = execute(command.file, command.args, spawnOptions, onOutcome);
     }
 
     armTimeout() {
@@ -589,7 +634,13 @@ function createCommandRunner(overrides = {}) {
         // passes `oomWrapper` (null = never wrap).
         oomWrapper: overrides.oomWrapper !== undefined
             ? overrides.oomWrapper
-            : (overrides.execFile || telemetry === 'none' ? null : defaultOomWrapper)
+            : (overrides.execFile || telemetry === 'none' ? null : defaultOomWrapper),
+        // The Python helper fork server (PYTHON_HELPER_ZYGOTE, default off).
+        // Like the wrapper: only real slice children, never an injected spawn
+        // seam or the startup probe, unless a test passes `helperZygote`.
+        helperZygote: overrides.helperZygote !== undefined
+            ? overrides.helperZygote
+            : (overrides.execFile || telemetry === 'none' ? null : defaultHelperZygote)
     };
     return function run(executable, args = [], options = {}) {
         if (options.signal?.aborted) return Promise.reject(abortReason(options.signal));
@@ -602,9 +653,26 @@ function createCommandRunner(overrides = {}) {
             ? Math.min(dependencies.timeoutMs, dependencies.orientationTimeoutMs)
             : dependencies.timeoutMs;
         const timeoutMs = effectiveTimeoutMs(runnerTimeoutMs, options.timeoutMs);
-        const execute = (wrapperState) => new CommandExecution(
-            dependencies, executable, args, options.signal, timeoutMs, wrapperState
+        let via = null;
+        const runExecution = (wrapperState, forked) => new CommandExecution(
+            dependencies, executable, args, options.signal, timeoutMs, wrapperState, forked
         ).run();
+        const execute = (wrapperState) => {
+            const zygote = dependencies.helperZygote;
+            if (!zygote || !zygote.eligible(executable, args)) return runExecution(wrapperState, null);
+            // The budget starts once the helper is held by its PID, exactly
+            // where a direct spawn's starts; a launch that cannot be completed
+            // within its own short budget (or any doubt) is the direct spawn.
+            return zygote.launch({
+                executable,
+                args,
+                env: dependencies.environmentFactory(process.env, dependencies.platform),
+                signal: options.signal
+            }).then((forked) => {
+                if (forked) via = 'zygote';
+                return runExecution(wrapperState, forked);
+            });
+        };
         // Synchronous once the wrapper's verdict is known; only the very first
         // command of a process may wait for the self-test.
         const verdict = dependencies.oomWrapper ? dependencies.oomWrapper.resolve() : null;
@@ -618,7 +686,7 @@ function createCommandRunner(overrides = {}) {
                 nativeFinished('success', duration);
                 emitEvent('native.completed', {
                     audience: 'slice', outcome: 'success', duration_ms: duration,
-                    extra: { native_kind: nativeKind(args) }
+                    extra: { native_kind: nativeKind(args), ...(via ? { via } : {}) }
                 });
                 return value;
             },
@@ -627,6 +695,14 @@ function createCommandRunner(overrides = {}) {
                 const outcome = error?.code === 'ETIMEDOUT'
                     ? 'timeout'
                     : isAbortError(error, options.signal) ? 'aborted' : 'failure';
+                // `native.failure_detail` is written later from a failure's
+                // error. Only the command's own failure error is marked: an
+                // abort or timeout reason may be shared (signal.reason) with
+                // other calls and is never mutated.
+                if (via && outcome === 'failure' && error && typeof error === 'object'
+                    && error !== options.signal?.reason) {
+                    try { error.via = via; } catch { /* frozen error: native.completed keeps it */ }
+                }
                 const duration = elapsedMilliseconds(started);
                 nativeFinished(outcome, duration);
                 emitEvent('native.completed', {
@@ -635,8 +711,11 @@ function createCommandRunner(overrides = {}) {
                     error_code: nativeErrorCode(outcome, error),
                     duration_ms: duration,
                     extra: outcome === 'failure'
-                        ? { native_kind: nativeKind(args), ...nativeExitFacts(error), stderr_tail: printableStderrTail(error?.stderr) }
-                        : { native_kind: nativeKind(args) }
+                        ? {
+                            native_kind: nativeKind(args), ...nativeExitFacts(error),
+                            stderr_tail: printableStderrTail(error?.stderr), ...(via ? { via } : {})
+                        }
+                        : { native_kind: nativeKind(args), ...(via ? { via } : {}) }
                 });
                 throw error;
             }
@@ -667,6 +746,9 @@ module.exports = {
     createOomWrapper,
     findExecutableOnPath,
     getChildOomWrapperStatus,
+    getHelperZygoteStatus,
+    startHelperZygote,
+    stopHelperZygote,
     verifyChildOomWrapper,
     wrapCommand,
     STDERR_TAIL_CHARS,
