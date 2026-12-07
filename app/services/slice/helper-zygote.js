@@ -189,7 +189,7 @@ function decodeControlLine(line) {
 
 /**
  * Parse a connection's 33-byte hello.
- * @param {Buffer} buffer Exactly `HELLO_LENGTH` bytes.
+ * @param {Buffer} buffer Exactly HELLO_LENGTH bytes.
  * @returns {{token: string, kind: 'status'|'stdout'|'stderr'}|null} Hello, or null when malformed.
  */
 function parseHello(buffer) {
